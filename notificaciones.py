@@ -1,12 +1,10 @@
-from abc import ABC, abstractmethod
 import threading
 
+from contratos import Observador as ObservadorContrato
 
-class Observador(ABC):
 
-    @abstractmethod
-    def update(self, item):
-        pass
+class Observador(ObservadorContrato):
+    pass
 
 
 class Usuario(Observador):

@@ -5,7 +5,7 @@ from dataclasses import dataclass
 from typing import TYPE_CHECKING, Literal
 
 if TYPE_CHECKING:
-    from parte2 import ItemPrestamo
+    from catalogo import ItemPrestamo
 
 
 Accion = Literal["prestar", "devolver", "reservar"]

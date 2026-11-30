@@ -1,311 +1,157 @@
+from __future__ import annotations
 
-from abc import ABC, abstractmethod
 import threading
+from abc import ABC, abstractmethod
 
+from configuracion import Configuracion
+from contratos import (
+    Cambio,
+    PrestamoNoPermitidoError,
+)
+from gestor_bd import GestorBD
+from estados import estado_actual
 
-# =====================================================
-# EXCEPCIONES
-# =====================================================
-
-class PrestamoNoPermitidoError(Exception):
-    """Se produce cuando un material no puede prestarse."""
-    pass
-
-
-class LimiteAccesosError(Exception):
-    """Se produce cuando no quedan accesos online disponibles."""
-    pass
-
-
-# =====================================================
-# 1. PRODUCTO ABSTRACTO: ItemPrestamo
-# =====================================================
 
 class ItemPrestamo(ABC):
+    capacidad_prestamo = 1
 
-    def __init__(self, titulo, codigo):
+    def __init__(self, titulo: str, codigo: str):
         self.titulo = titulo
         self.codigo = codigo
-
-        # Atributos para la integración con State
-        self.estado = None
-
-        # Atributos para Observer
         self.observadores = []
         self.lock_observadores = threading.Lock()
-
-        # Lock individual para operaciones sobre cada ítem
-        self.lock = threading.Lock()
+        self.lock = threading.RLock()
+        self._gestor = GestorBD()
+        self._gestor.registrar_item(codigo, self.capacidad_prestamo)
 
     @property
     @abstractmethod
-    def tipo_item(self):
-        """Devuelve el tipo de material."""
-        pass
+    def tipo_item(self) -> str:
+        raise NotImplementedError
 
-    def mostrar_informacion(self):
-        return (
-            f"Tipo: {self.tipo_item} | "
-            f"Título: {self.titulo} | "
-            f"Código: {self.codigo}"
-        )
+    @property
+    def estado(self):
+        registros = self._gestor.leer_registros(self.codigo)
+        return estado_actual(registros, self.capacidad_prestamo)
 
-    # -------------------------------------------------
-    # MÉTODOS PARA INTEGRACIÓN CON STATE
-    # -------------------------------------------------
+    def mostrar_informacion(self) -> str:
+        return f"Tipo: {self.tipo_item} | Título: {self.titulo} | Código: {self.codigo}"
 
-    def cambiar_estado(self, nuevo_estado):
+    @staticmethod
+    def _id_usuario(usuario) -> str:
+        identificador = getattr(usuario, "id_usuario", usuario)
+        return str(identificador)
+
+    def _aplicar(self, accion: str, usuario) -> Cambio:
+        if self.capacidad_prestamo == 0:
+            raise PrestamoNoPermitidoError(
+                f"'{self.titulo}' solo se puede consultar dentro de la biblioteca."
+            )
         with self.lock:
-            self.estado = nuevo_estado
+            cambio = self._gestor.aplicar(
+                self.codigo, self._id_usuario(usuario), accion
+            )
+        if cambio.quedo_disponible:
+            self.notificar()
+        return cambio
 
-    def prestar(self, usuario=None):
-        if self.estado is None:
-            raise RuntimeError("El ítem todavía no tiene un estado asignado.")
+    def prestar(self, usuario) -> Cambio:
+        return self._aplicar("prestar", usuario)
 
-        return self.estado.prestar(self)
+    def devolver(self, usuario) -> Cambio:
+        return self._aplicar("devolver", usuario)
 
-    def devolver(self, usuario=None):
-        if self.estado is None:
-            raise RuntimeError("El ítem todavía no tiene un estado asignado.")
+    def reservar(self, usuario) -> Cambio:
+        return self._aplicar("reservar", usuario)
 
-        return self.estado.devolver(self)
+    def deshacer(self, cambio: Cambio) -> None:
+        with self.lock:
+            quedo_disponible = self._gestor.deshacer(cambio)
+        if quedo_disponible:
+            self.notificar()
 
-    def reservar(self, usuario=None):
-        if self.estado is None:
-            raise RuntimeError("El ítem todavía no tiene un estado asignado.")
-
-        return self.estado.reservar(self)
-
-    # -------------------------------------------------
-    # MÉTODOS PARA INTEGRACIÓN CON OBSERVER
-    # -------------------------------------------------
-
-    def suscribir(self, usuario):
+    def suscribir(self, usuario) -> None:
         with self.lock_observadores:
             if usuario not in self.observadores:
                 self.observadores.append(usuario)
 
-    def desuscribir(self, usuario):
+    def desuscribir(self, usuario) -> None:
         with self.lock_observadores:
             if usuario in self.observadores:
                 self.observadores.remove(usuario)
 
-    def notificar(self):
+    def notificar(self) -> None:
         with self.lock_observadores:
-            observadores = self.observadores.copy()
-
+            observadores = tuple(self.observadores)
         for usuario in observadores:
             usuario.update(self)
 
 
-# =====================================================
-# 2. PRODUCTOS CONCRETOS
-# =====================================================
-
-# -----------------------------------------------------
-# LIBRO FÍSICO
-# -----------------------------------------------------
-
 class LibroFisico(ItemPrestamo):
-
     @property
-    def tipo_item(self):
+    def tipo_item(self) -> str:
         return "Libro físico"
 
 
-# -----------------------------------------------------
-# REVISTA
-# -----------------------------------------------------
-
 class Revista(ItemPrestamo):
-
     @property
-    def tipo_item(self):
+    def tipo_item(self) -> str:
         return "Revista"
 
 
-# -----------------------------------------------------
-# MATERIAL DE CONSULTA
-# -----------------------------------------------------
-
 class MaterialConsulta(ItemPrestamo):
+    capacidad_prestamo = 0
 
     @property
-    def tipo_item(self):
+    def tipo_item(self) -> str:
         return "Material de consulta"
 
-    def prestar(self, usuario=None):
-        raise PrestamoNoPermitidoError(
-            f"'{self.titulo}' no puede salir de la biblioteca. "
-            "Solo se permite la consulta en sala."
+    def consultar_en_sala(self, usuario) -> int:
+        return self._gestor.registrar_consulta(
+            self.codigo, self._id_usuario(usuario)
         )
 
-    def consultar_en_sala(self, usuario):
-        print(
-            f"{usuario} está consultando "
-            f"'{self.titulo}' dentro de la biblioteca."
-        )
-
-
-# -----------------------------------------------------
-# LIBRO ONLINE
-# -----------------------------------------------------
 
 class LibroOnline(ItemPrestamo):
-
     MAX_ACCESOS = 5
 
-    def __init__(self, titulo, codigo):
-        super().__init__(titulo, codigo)
-
-        # Máximo de cinco usuarios simultáneos
-        self.semaforo = threading.Semaphore(self.MAX_ACCESOS)
-
-        # Contador protegido mediante Lock
-        self.accesos_ocupados = 0
-        self.lock_accesos = threading.Lock()
+    @property
+    def capacidad_prestamo(self) -> int:
+        return min(self.MAX_ACCESOS, Configuracion().copias_online)
 
     @property
-    def tipo_item(self):
+    def tipo_item(self) -> str:
         return "Libro online"
 
-    def adquirir_acceso(self, timeout=None):
-        """
-        Intenta conseguir uno de los cinco accesos disponibles.
-        """
+    def esta_completo(self) -> bool:
+        registros = self._gestor.leer_registros(self.codigo)
+        return (
+            sum(registro.tipo == "prestado" for registro in registros)
+            >= self.capacidad_prestamo
+        )
 
-        if timeout is None:
-            conseguido = self.semaforo.acquire()
-        else:
-            conseguido = self.semaforo.acquire(timeout=timeout)
-
-        if not conseguido:
-            raise LimiteAccesosError(
-                "No hay accesos disponibles para este libro online."
-            )
-
-        with self.lock_accesos:
-            self.accesos_ocupados += 1
-            print(
-                f"Acceso concedido a '{self.titulo}'. "
-                f"Usuarios conectados: {self.accesos_ocupados}/5"
-            )
-
-        return True
-
-    def liberar_acceso(self):
-        """
-        Libera un acceso cuando un usuario termina de leer.
-        """
-
-        with self.lock_accesos:
-            if self.accesos_ocupados <= 0:
-                raise RuntimeError("No hay accesos que liberar.")
-
-            self.accesos_ocupados -= 1
-
-            print(
-                f"Acceso liberado de '{self.titulo}'. "
-                f"Usuarios conectados: {self.accesos_ocupados}/5"
-            )
-
-        self.semaforo.release()
-
-    def esta_completo(self):
-        """Indica si los cinco accesos están ocupados."""
-
-        with self.lock_accesos:
-            return self.accesos_ocupados == self.MAX_ACCESOS
-
-
-# =====================================================
-# 3. CREADOR ABSTRACTO: FACTORY METHOD
-# =====================================================
 
 class CreadorItem(ABC):
-
     @abstractmethod
-    def crear_item(self, titulo, codigo):
-        """
-        Método fábrica.
-        Las subclases deciden qué tipo de objeto crear.
-        """
-        pass
+    def crear_item(self, titulo: str, codigo: str) -> ItemPrestamo:
+        raise NotImplementedError
 
-
-# =====================================================
-# 4. CREADORES CONCRETOS
-# =====================================================
 
 class CreadorLibroFisico(CreadorItem):
-
-    def crear_item(self, titulo, codigo):
+    def crear_item(self, titulo: str, codigo: str) -> LibroFisico:
         return LibroFisico(titulo, codigo)
 
 
 class CreadorRevista(CreadorItem):
-
-    def crear_item(self, titulo, codigo):
+    def crear_item(self, titulo: str, codigo: str) -> Revista:
         return Revista(titulo, codigo)
 
 
 class CreadorConsulta(CreadorItem):
-
-    def crear_item(self, titulo, codigo):
+    def crear_item(self, titulo: str, codigo: str) -> MaterialConsulta:
         return MaterialConsulta(titulo, codigo)
 
 
 class CreadorOnline(CreadorItem):
-
-    def crear_item(self, titulo, codigo):
+    def crear_item(self, titulo: str, codigo: str) -> LibroOnline:
         return LibroOnline(titulo, codigo)
-
-
-# =====================================================
-# 5. PRUEBA DE FUNCIONAMIENTO DE FACTORY METHOD
-# =====================================================
-
-if __name__ == "__main__":
-
-    # Creamos los distintos creadores
-    creador_libro = CreadorLibroFisico()
-    creador_revista = CreadorRevista()
-    creador_consulta = CreadorConsulta()
-    creador_online = CreadorOnline()
-
-    # Creamos los materiales mediante Factory Method
-    libro = creador_libro.crear_item("El Quijote", "L001")
-    revista = creador_revista.crear_item("National Geographic", "R001")
-    consulta = creador_consulta.crear_item("Enciclopedia", "C001")
-    online = creador_online.crear_item("Python desde cero", "O001")
-
-    # Mostramos los materiales
-    print("\n--- CATÁLOGO DE LA BIBLIOTECA ---")
-
-    materiales = [libro, revista, consulta, online]
-
-    for material in materiales:
-        print(material.mostrar_informacion())
-
-    # Probamos material de consulta
-    print("\n--- PRUEBA MATERIAL DE CONSULTA ---")
-
-    try:
-        consulta.prestar("Sergio")
-    except PrestamoNoPermitidoError as error:
-        print(error)
-
-    consulta.consultar_en_sala("Sergio")
-
-    # Probamos los cinco accesos online
-    print("\n--- PRUEBA LIBRO ONLINE ---")
-
-    for i in range(5):
-        online.adquirir_acceso(timeout=0)
-
-    print("¿Está completo?", online.esta_completo())
-
-    online.liberar_acceso()
-
-    print("¿Está completo después de liberar uno?",
-          online.esta_completo())

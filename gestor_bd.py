@@ -105,6 +105,7 @@ class GestorBD:
 
             registros = self._leer_registros(codigo)
             anterior = next((r for r in registros if r.usuario_id == usuario_id), None)
+            prestamos_anteriores = sum(r.tipo == "prestado" for r in registros)
 
             estado = estado_actual(registros, capacidad)
             tipo = getattr(estado, accion)(anterior)
@@ -115,14 +116,21 @@ class GestorBD:
             self._fijar_revision(codigo, revision)
 
             # Una devolución elimina una asignación y puede liberar una plaza.
-            cantidad_final = len(registros) - int(anterior is not None) + int(nuevo is not None)
+            prestamos_finales = (
+                prestamos_anteriores
+                - int(anterior is not None and anterior.tipo == "prestado")
+                + int(nuevo is not None and nuevo.tipo == "prestado")
+            )
             return Cambio(
                 codigo=codigo,
                 usuario_id=usuario_id,
                 anterior=anterior,
                 revision_anterior=revision_anterior,
                 revision=revision,
-                quedo_disponible=len(registros) == capacidad and cantidad_final < capacidad,
+                quedo_disponible=(
+                    prestamos_anteriores >= capacidad
+                    and prestamos_finales < capacidad
+                ),
             )
 
     def deshacer(self, cambio: Cambio) -> bool:
@@ -135,11 +143,16 @@ class GestorBD:
 
             registros = self._leer_registros(cambio.codigo)
             actual = next((r for r in registros if r.usuario_id == cambio.usuario_id), None)
+            prestamos_anteriores = sum(r.tipo == "prestado" for r in registros)
             self._guardar(cambio.codigo, cambio.usuario_id, actual, cambio.anterior)
             self._fijar_revision(cambio.codigo, cambio.revision_anterior)
 
-            cantidad_final = len(registros) - int(actual is not None) + int(cambio.anterior is not None)
-            return len(registros) == capacidad and cantidad_final < capacidad
+            prestamos_finales = (
+                prestamos_anteriores
+                - int(actual is not None and actual.tipo == "prestado")
+                + int(cambio.anterior is not None and cambio.anterior.tipo == "prestado")
+            )
+            return prestamos_anteriores >= capacidad and prestamos_finales < capacidad
 
     def _datos_item(self, codigo: str) -> tuple[int, int]:
         fila = self._conexion.execute(

@@ -1,16 +1,16 @@
 from concurrent.futures import ThreadPoolExecutor
 from threading import Barrier
 
-from comandos import DevolverCommand, PrestarCommand, ReservarCommand, TerminalBiblioteca
+from prestar import DevolverCommand, PrestarCommand, ReservarCommand, TerminalBiblioteca
 from contratos import LimiteAccesosError, PrestamoNoPermitidoError
-from parte2 import (
+from catalogo import (
     CreadorConsulta,
     CreadorLibroFisico,
     CreadorOnline,
     CreadorRevista,
     ItemPrestamo,
 )
-from usuario import Usuario
+from notificaciones import Usuario
 
 
 def simular_prestamos(item: ItemPrestamo, usuarios: tuple[Usuario, ...]) -> tuple[Usuario, ...]:
