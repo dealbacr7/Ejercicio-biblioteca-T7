@@ -89,14 +89,14 @@ Ejercicio-biblioteca-T7/
 
 ## 👥 Equipo y trabajo realizado
 
-| Integrante | GitHub | Parte |
-|---|---|---|
-| David Luna | [@dlunam](https://github.com/dlunam) | 🔒 Singleton e infraestructura |
-| Sergio | [@Sergio100007](https://github.com/Sergio100007) | 🏭 Factory Method |
-| Rafa | [@dealbacr7](https://github.com/dealbacr7) | 🔄 State, 🎮 Command y organización |
-| Carlos | [@Caarloos007](https://github.com/Caarloos007) | 🔔 Observer, 🧵 concurrencia, UML e integración |
-| Claudia | [@clau-arganza](https://github.com/clau-arganza) | 🖼️ Esquema de arquitectura |
-| Javi | [@javiersantos22](https://github.com/javiersantos22) | 📁 Estructura inicial |
+| Integrante | 
+| David Luna |
+| Sergio | 
+| Rafa | 
+| Carlos | 
+| Claudia | 
+| Javier Santos |
+| David García | 
 
 <details>
 <summary><b>David Luna</b>: Singleton e infraestructura</summary>
