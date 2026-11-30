@@ -20,4 +20,4 @@ class Usuario(Observador):
 
         with self._lock:
             self.notificaciones.append(mensaje)
-            print(mensaje)
+            print(f"  [aviso] {mensaje}")
